@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CloudQueue — Async Job Processing</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg: #0B0E1A;
+    --bg-deep: #060811;
+    --cloud: #E8ECF5;
+    --cyan: #4FD1E5;
+    --amber: #F5A623;
+    --violet: #6C63FF;
+    --glass: rgba(18, 22, 38, 0.55);
+    --glass-border: rgba(232, 236, 245, 0.1);
+    --muted: rgba(232, 236, 245, 0.55);
+  }
+  *{ margin:0; padding:0; box-sizing:border-box; }
+  html,body{
+    width:100%; height:100%;
+    background: var(--bg-deep);
+    color: var(--cloud);
+    font-family: 'Inter', sans-serif;
+    overflow: hidden;
+  }
+  #scene-canvas{ position:fixed; top:0; left:0; width:100%; height:100%; display:block; }
+
+  .veil{
+    position:fixed; inset:0; pointer-events:none;
+    background: radial-gradient(ellipse at 50% 40%, transparent 0%, rgba(6,8,17,0.35) 65%, rgba(6,8,17,0.85) 100%);
+    z-index:2;
+  }
+
+  header{
+    position:fixed; top:0; left:0; right:0; z-index:10;
+    display:flex; align-items:center; justify-content:space-between;
+    padding: 28px 40px;
+    font-family:'Space Grotesk', sans-serif;
+  }
+  .brand{ display:flex; align-items:center; gap:10px; font-weight:600; font-size:1.05rem; letter-spacing:0.02em; }
+  .brand-dot{ width:9px; height:9px; border-radius:50%; background:var(--cyan); box-shadow:0 0 12px var(--cyan); }
+  .brand-eyebrow{ font-family:'JetBrains Mono', monospace; font-size:0.68rem; color:var(--muted); letter-spacing:0.12em; text-transform:uppercase; }
+
+  .hero{
+    position:fixed; z-index:5; top:50%; left:40px; transform:translateY(-50%);
+    max-width: 460px;
+    pointer-events:none;
+  }
+  .hero-eyebrow{
+    font-family:'JetBrains Mono', monospace; font-size:0.72rem; color:var(--cyan);
+    letter-spacing:0.15em; text-transform:uppercase; margin-bottom:16px; display:block;
+  }
+  .hero h1{
+    font-family:'Space Grotesk', sans-serif; font-weight:700;
+    font-size: clamp(2.1rem, 4vw, 3.1rem); line-height:1.08; letter-spacing:-0.02em;
+    margin-bottom:18px;
+  }
+  .hero h1 em{ font-style:normal; color:var(--cyan); }
+  .hero p{ color:var(--muted); font-size:0.98rem; line-height:1.6; max-width:400px; }
+
+  /* Console panel */
+  .console{
+    position:fixed; z-index:10; top:50%; right:40px; transform:translateY(-50%);
+    width:380px;
+    background: var(--glass);
+    border:1px solid var(--glass-border);
+    border-radius:14px;
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.4);
+    overflow:hidden;
+  }
+  .console-head{
+    padding:18px 22px; border-bottom:1px solid var(--glass-border);
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  .console-head span{ font-family:'JetBrains Mono', monospace; font-size:0.7rem; color:var(--muted); letter-spacing:0.1em; text-transform:uppercase; }
+  .status-pulse{ width:7px; height:7px; border-radius:50%; background:var(--amber); animation:pulse 1.6s infinite; }
+  @keyframes pulse{ 0%,100%{opacity:1;} 50%{opacity:0.3;} }
+
+  .console-body{ padding:20px 22px; }
+  .field-label{ font-size:0.72rem; color:var(--muted); margin-bottom:8px; font-family:'JetBrains Mono', monospace; letter-spacing:0.05em; }
+  select, input[type=file], .drop{
+    width:100%; background:rgba(255,255,255,0.04); border:1px solid var(--glass-border);
+    border-radius:8px; padding:10px 12px; color:var(--cloud); font-family:'Inter', sans-serif; font-size:0.88rem;
+    margin-bottom:16px;
+  }
+  select:focus, .drop:focus-within{ outline:none; border-color:var(--cyan); }
+
+  .submit-btn{
+    width:100%; padding:13px; border:none; border-radius:8px; cursor:pointer;
+    background: linear-gradient(135deg, var(--cyan), var(--violet));
+    color:#080A12; font-weight:600; font-family:'Space Grotesk', sans-serif; font-size:0.92rem;
+    letter-spacing:0.02em; transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  .submit-btn:hover{ transform:translateY(-1px); box-shadow:0 8px 24px rgba(79,209,229,0.3); }
+  .submit-btn:active{ transform:translateY(0); }
+  .submit-btn:focus-visible{ outline:2px solid var(--cyan); outline-offset:2px; }
+
+  .queue-list{ margin-top:18px; max-height:200px; overflow-y:auto; }
+  .queue-list::-webkit-scrollbar{ width:4px; }
+  .queue-list::-webkit-scrollbar-thumb{ background:var(--glass-border); border-radius:2px; }
+  .job-row{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:10px 0; border-bottom:1px solid var(--glass-border);
+    font-family:'JetBrains Mono', monospace; font-size:0.76rem;
+  }
+  .job-row:last-child{ border-bottom:none; }
+  .job-id{ color:var(--muted); }
+  .job-status{ display:flex; align-items:center; gap:6px; }
+  .dot{ width:6px; height:6px; border-radius:50%; }
+  .dot.queued{ background:var(--muted); }
+  .dot.processing{ background:var(--amber); box-shadow:0 0 8px var(--amber); }
+  .dot.done{ background:var(--cyan); box-shadow:0 0 8px var(--cyan); }
+  .dot.failed{ background:#e5504f; box-shadow:0 0 8px #e5504f; }
+
+  .job-row-wrap{ border-bottom:1px solid var(--glass-border); padding:4px 0; }
+  .job-row-wrap:last-child{ border-bottom:none; }
+  .job-row-wrap .job-row{ border-bottom:none; padding:6px 0; }
+  .job-result{ margin:4px 0 8px 0; }
+  .job-result img{
+    max-width:100%; max-height:120px; border-radius:6px;
+    border:1px solid var(--glass-border); display:block;
+  }
+  .job-result-text{
+    font-family:'Inter', sans-serif; font-size:0.78rem; color:var(--muted);
+    line-height:1.4; background:rgba(255,255,255,0.03); padding:8px 10px; border-radius:6px;
+  }
+  .job-result-error{
+    font-family:'JetBrains Mono', monospace; font-size:0.72rem; color:#e5504f;
+    background:rgba(229,80,79,0.08); padding:8px 10px; border-radius:6px;
+  }
+
+  .scroll-hint{
+    position:fixed; bottom:30px; left:50%; transform:translateX(-50%); z-index:10;
+    font-family:'JetBrains Mono', monospace; font-size:0.68rem; color:var(--muted);
+    letter-spacing:0.1em; text-transform:uppercase; display:flex; align-items:center; gap:10px;
+  }
+  .scroll-line{ width:32px; height:1px; background:var(--glass-border); position:relative; overflow:hidden; }
+  .scroll-line::after{ content:''; position:absolute; width:8px; height:100%; background:var(--cyan); animation:travel 2.2s infinite linear; }
+  @keyframes travel{ 0%{ left:-8px; } 100%{ left:32px; } }
+
+  @media (max-width: 900px){
+    .console{ display:none; }
+    .hero{ left:24px; right:24px; max-width:none; }
+  }
+  @media (prefers-reduced-motion: reduce){
+    .status-pulse, .scroll-line::after{ animation:none; }
+  }
+</style>
+</head>
+<body>
+
+<canvas id="scene-canvas"></canvas>
+<div class="veil"></div>
+
+<header>
+  <div class="brand">
+    <div class="brand-dot"></div>
+    CloudQueue
+  </div>
+  <div class="brand-eyebrow">async job processing / v1.0</div>
+</header>
+
+<div class="hero">
+  <span class="hero-eyebrow">Backend Systems Project</span>
+  <h1>Jobs don't wait.<br>They <em>orbit</em>.</h1>
+  <p>Submit a task, watch it queue, process, and complete — asynchronously, in real time, visualized as it actually moves through the pipeline.</p>
+</div>
+
+<div class="console">
+  <div class="console-head">
+    <span>Submit Job</span>
+    <div class="status-pulse"></div>
+  </div>
+  <div class="console-body">
+    <div class="field-label">TASK TYPE</div>
+    <select id="taskType">
+      <option value="resize_image">Resize Image</option>
+      <option value="fetch_url">Fetch URL Metadata</option>
+      <option value="thumbnail">Generate Thumbnail</option>
+    </select>
+
+    <div class="field-label">INPUT</div>
+    <input type="text" class="drop" id="jobInput" placeholder="Paste a URL or file reference...">
+
+    <button class="submit-btn" id="submitBtn">Queue Job →</button>
+
+    <div class="queue-list" id="queueList"></div>
+  </div>
+</div>
+
+<div class="scroll-hint">
+  <span>drag to orbit</span>
+  <div class="scroll-line"></div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+// ---------- CONFIG ----------
+// Point this at your deployed FastAPI backend if hosting frontend separately.
+// Left blank, it auto-detects the current server (works for localhost and Render both).
+let API_URL = "";
+if(window.location.protocol.startsWith('http')){
+  API_URL = window.location.origin;
+}
+
+// ---------- THREE.JS SCENE ----------
+const canvas = document.getElementById('scene-canvas');
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x0B0E1A, 0.045);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth/window.innerHeight, 0.1, 200);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias:true, alpha:true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+
+// Lighting
+scene.add(new THREE.AmbientLight(0x4a4f6b, 0.6));
+const key = new THREE.PointLight(0x4FD1E5, 2.2, 60);
+key.position.set(6, 6, 6);
+scene.add(key);
+const rim = new THREE.PointLight(0x6C63FF, 1.6, 60);
+rim.position.set(-8, -4, -6);
+scene.add(rim);
+
+// Core: central icosahedron ("the queue core")
+const coreGeo = new THREE.IcosahedronGeometry(1.6, 1);
+const coreMat = new THREE.MeshStandardMaterial({
+  color: 0x1a1f33, emissive: 0x4FD1E5, emissiveIntensity: 0.15,
+  metalness: 0.7, roughness: 0.25, wireframe:false, flatShading:true
+});
+const core = new THREE.Mesh(coreGeo, coreMat);
+scene.add(core);
+
+const wireGeo = new THREE.IcosahedronGeometry(1.75, 1);
+const wireMat = new THREE.MeshBasicMaterial({ color: 0x4FD1E5, wireframe:true, transparent:true, opacity:0.25 });
+scene.add(new THREE.Mesh(wireGeo, wireMat));
+
+// Worker nodes orbiting the core
+const NODE_COUNT = 8;
+const nodes = [];
+const nodeGroup = new THREE.Group();
+for(let i=0;i<NODE_COUNT;i++){
+  const angle = (i / NODE_COUNT) * Math.PI * 2;
+  const radius = 4.2;
+  const geo = new THREE.OctahedronGeometry(0.28, 0);
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x252a42, emissive: 0xF5A623, emissiveIntensity: 0.0,
+    metalness: 0.5, roughness: 0.4
+  });
+  const node = new THREE.Mesh(geo, mat);
+  node.position.set(Math.cos(angle)*radius, Math.sin(i*1.3)*1.2, Math.sin(angle)*radius);
+  node.userData = { baseAngle: angle, radius, state:'idle' };
+  nodes.push(node);
+  nodeGroup.add(node);
+}
+scene.add(nodeGroup);
+
+// Connective lines from core to nodes
+nodes.forEach(node=>{
+  const points = [core.position.clone(), node.position.clone()];
+  const geo = new THREE.BufferGeometry().setFromPoints(points);
+  const mat = new THREE.LineBasicMaterial({ color: 0x6C63FF, transparent:true, opacity:0.18 });
+  const line = new THREE.Line(geo, mat);
+  line.userData.node = node;
+  scene.add(line);
+  node.userData.line = line;
+});
+
+// Particle field (ambient cloud dust)
+const particleCount = 500;
+const particleGeo = new THREE.BufferGeometry();
+const positions = new Float32Array(particleCount * 3);
+for(let i=0;i<particleCount;i++){
+  positions[i*3] = (Math.random()-0.5) * 50;
+  positions[i*3+1] = (Math.random()-0.5) * 50;
+  positions[i*3+2] = (Math.random()-0.5) * 50;
+}
+particleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+const particleMat = new THREE.PointsMaterial({ color: 0xE8ECF5, size:0.035, transparent:true, opacity:0.35 });
+const particles = new THREE.Points(particleGeo, particleMat);
+scene.add(particles);
+
+// Job packets: small glowing spheres traveling core -> node -> back
+const packets = [];
+function spawnPacket(nodeIndex){
+  const geo = new THREE.SphereGeometry(0.09, 12, 12);
+  const mat = new THREE.MeshBasicMaterial({ color: 0x4FD1E5 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.copy(core.position);
+  scene.add(mesh);
+  const targetNode = nodes[nodeIndex % nodes.length];
+  packets.push({ mesh, target: targetNode, progress:0, phase:'out', speed: 0.006 + Math.random()*0.004 });
+  targetNode.userData.state = 'processing';
+  targetNode.material.emissiveIntensity = 0.9;
+  if(targetNode.userData.line) targetNode.userData.line.material.opacity = 0.6;
+}
+
+// Camera orbit control (drag to orbit, auto-drift otherwise)
+let camAngle = 0, camElevation = 0.35, camRadius = 9;
+let isDragging = false, lastX = 0, lastY = 0, dragVelX = 0, dragVelY = 0;
+
+canvas.addEventListener('pointerdown', e=>{ isDragging = true; lastX = e.clientX; lastY = e.clientY; });
+window.addEventListener('pointerup', ()=> isDragging = false);
+window.addEventListener('pointermove', e=>{
+  if(!isDragging) return;
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  dragVelX = dx * 0.003; dragVelY = dy * 0.003;
+  camAngle -= dragVelX; camElevation = Math.max(-0.8, Math.min(0.8, camElevation - dragVelY));
+  lastX = e.clientX; lastY = e.clientY;
+});
+
+function updateCamera(){
+  if(!isDragging) camAngle += 0.0009; // slow auto orbit
+  const x = Math.cos(camAngle) * camRadius;
+  const z = Math.sin(camAngle) * camRadius;
+  const y = camElevation * camRadius;
+  camera.position.set(x, y, z);
+  camera.lookAt(0, 0, 0);
+}
+
+// Resize handling
+window.addEventListener('resize', ()=>{
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Animation loop
+let clock = new THREE.Clock();
+function animate(){
+  requestAnimationFrame(animate);
+  const t = clock.getElapsedTime();
+
+  core.rotation.y += 0.0025;
+  core.rotation.x = Math.sin(t*0.2) * 0.1;
+
+  nodes.forEach((node, i)=>{
+    const a = node.userData.baseAngle + t * 0.12;
+    node.position.x = Math.cos(a) * node.userData.radius;
+    node.position.z = Math.sin(a) * node.userData.radius;
+    node.position.y = Math.sin(t*0.5 + i) * 1.2;
+    node.rotation.y += 0.01;
+    node.rotation.x += 0.008;
+    if(node.userData.line){
+      const posAttr = node.userData.line.geometry.attributes.position;
+      posAttr.setXYZ(0, core.position.x, core.position.y, core.position.z);
+      posAttr.setXYZ(1, node.position.x, node.position.y, node.position.z);
+      posAttr.needsUpdate = true;
+    }
+    if(node.userData.state === 'processing'){
+      node.material.emissiveIntensity = Math.max(0.15, node.material.emissiveIntensity - 0.004);
+      if(node.userData.line) node.userData.line.material.opacity = Math.max(0.18, node.userData.line.material.opacity - 0.003);
+      if(node.material.emissiveIntensity <= 0.15) node.userData.state = 'idle';
+    }
+  });
+
+  particles.rotation.y += 0.0003;
+
+  // Update packets
+  for(let i = packets.length - 1; i >= 0; i--){
+    const p = packets[i];
+    p.progress += p.speed;
+    if(p.phase === 'out'){
+      p.mesh.position.lerpVectors(core.position, p.target.position, Math.min(p.progress, 1));
+      if(p.progress >= 1){ p.phase = 'back'; p.progress = 0; }
+    } else {
+      p.mesh.position.lerpVectors(p.target.position, core.position, Math.min(p.progress, 1));
+      if(p.progress >= 1){
+        scene.remove(p.mesh);
+        packets.splice(i,1);
+      }
+    }
+  }
+
+  updateCamera();
+  renderer.render(scene, camera);
+}
+animate();
+
+// ---------- JOB QUEUE UI ----------
+const queueList = document.getElementById('queueList');
+const submitBtn = document.getElementById('submitBtn');
+let jobCounter = 1;
+let localJobs = [];
+
+function renderJobs(){
+  queueList.innerHTML = localJobs.slice(-6).reverse().map(j=>{
+    let resultHtml = '';
+    if(j.status === 'done' && j.result){
+      if(j.result.output_path){
+        const fullUrl = API_URL ? `${API_URL}${j.result.output_path}` : j.result.output_path;
+        resultHtml = `<div class="job-result"><img src="${fullUrl}" alt="job result"></div>`;
+      } else if(j.result.title !== undefined){
+        resultHtml = `<div class="job-result job-result-text">"${j.result.title || '(no title)'}" · ${j.result.word_count} words</div>`;
+      }
+    } else if(j.status === 'failed' && j.error){
+      resultHtml = `<div class="job-result job-result-error">${j.error}</div>`;
+    }
+    return `
+    <div class="job-row-wrap">
+      <div class="job-row">
+        <span class="job-id">#${j.id}</span>
+        <span class="job-status">
+          <span class="dot ${j.status}"></span>
+          ${j.status}
+        </span>
+      </div>
+      ${resultHtml}
+    </div>
+  `;
+  }).join('');
+}
+
+async function submitJob(taskType, input){
+  const id = String(jobCounter++).padStart(4,'0');
+  const job = { id, status:'queued', taskType, input };
+  localJobs.push(job);
+  renderJobs();
+
+  const nodeIndex = Math.floor(Math.random() * NODE_COUNT);
+  setTimeout(()=> spawnPacket(nodeIndex), 150);
+
+  if(API_URL){
+    // Real backend integration
+    try{
+      const res = await fetch(`${API_URL}/jobs`, {
+        method:'POST',
+        headers:{ 'Content-Type':'application/json' },
+        body: JSON.stringify({ type: taskType, data: input })
+      });
+      const data = await res.json();
+      job.status = 'processing';
+      renderJobs();
+      pollJob(data.job_id || id, job);
+    } catch(err){
+      job.status = 'done';
+      renderJobs();
+    }
+  } else {
+    // Local simulation mode
+    setTimeout(()=>{ job.status = 'processing'; renderJobs(); }, 500);
+    setTimeout(()=>{ job.status = 'done'; renderJobs(); }, 2200);
+  }
+}
+
+async function pollJob(jobId, job){
+  try{
+    const res = await fetch(`${API_URL}/jobs/${jobId}`);
+    const data = await res.json();
+    job.status = data.status;
+    job.result = data.result;
+    job.error = data.error;
+    renderJobs();
+    if(data.status !== 'done' && data.status !== 'failed'){
+      setTimeout(()=> pollJob(jobId, job), 1500);
+    }
+  } catch(err){
+    job.status = 'failed';
+    job.error = 'Could not reach server';
+    renderJobs();
+  }
+}
+
+submitBtn.addEventListener('click', ()=>{
+  const taskType = document.getElementById('taskType').value;
+  const input = document.getElementById('jobInput').value || '(no input provided)';
+  submitJob(taskType, input);
+  document.getElementById('jobInput').value = '';
+});
+
+// Seed with one example job so the panel isn't empty on load
+setTimeout(()=> submitJob('resize_image', 'demo-init.jpg'), 800);
+</script>
+
+</body>
+</html>
